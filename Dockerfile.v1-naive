@@ -1,0 +1,19 @@
+# Versione naive — anti-pattern didattico
+# Single-stage, root, build tool in produzione, layer ordering pessimo.
+FROM eclipse-temurin:17-jdk
+
+# Tool ridondanti in runtime — "cose che hai trascinato in produzione"
+RUN apt-get update && apt-get install -y \
+    curl wget vim maven \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# COPY . . prima del build: ogni modifica al codice invalida la cache delle dipendenze
+COPY . .
+
+# Build dentro l'immagine di runtime — il classico anti-pattern
+RUN mvn -DskipTests package
+
+# Gira come root
+ENTRYPOINT ["java", "-version"]
