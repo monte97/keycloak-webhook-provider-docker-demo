@@ -1,143 +1,60 @@
-# keycloak-webhook-provider — demo stack
+# Demo — guida narrativa per ContainerDay 2026
 
-A self-contained Docker Compose environment that boots Keycloak with the webhook provider pre-installed and continuously generates events so you can see webhooks being delivered in real time.
+Questa directory contiene gli script che supportano la demo live del talk B di ContainerDay 2026.
 
-## Prerequisites
+**Nota:** il progetto originale aveva qui un Docker Compose stack per testare il provider con Keycloak. Quel materiale è stato spostato — qui resta solo la demo didattica per il talk.
 
-- Docker with Compose v2 (`docker compose version`)
-- Ports `8080` and `3000` free by default — change them in `.env` if already in use:
+## Ordine narrativo del talk
 
-```env
-KEYCLOAK_PORT=8080   # change if 8080 is taken
-CONSUMER_PORT=3000   # change if 3000 is taken
-```
+### Atto 1 — Il modello dei layer (`dd-rm-demo/`)
 
-## Quick start
+> "Inizio dal punto meno ovvio." Build di una mini-immagine che crea 100MB e li cancella. La size finale è 105MB, non 5MB.
 
 ```bash
-cd demo
-cp .env.example .env
-
-# Generate the encryption key and append it to .env
-echo "WEBHOOK_ENCRYPTION_KEY=$(openssl rand -base64 32)" >> .env
-
-make up
+docker build -t dd-rm-demo demo/dd-rm-demo
+docker image inspect dd-rm-demo --format '{{.Size}}' | numfmt --to=iec
+docker history dd-rm-demo
 ```
 
-> **Why the extra step?** The provider encrypts webhook HMAC secrets at rest with AES-256-GCM and refuses to start without a valid `WEBHOOK_ENCRYPTION_KEY` (32 bytes, base64-encoded). The `make up` target runs a `check-encryption-key` guard that fails early with an actionable error if the key is missing, empty, or wrong length — so you can't accidentally boot the stack without encryption configured. See the [main README](../README.md#2-configure-the-encryption-key) for details on the threat model and key-rotation caveats.
+### Atto 2 — Confronto delle tre versioni (`compare.sh`)
 
-Wait ~90 seconds for Keycloak to boot. Then:
+> "Adesso applichiamo questo principio a un caso reale. Stessa app, tre Dockerfile."
 
 ```bash
-make urls
+./demo/compare.sh
 ```
 
-Output (ports reflect your `.env`):
+Output: tabella con v1-naive (~1.2GB), v2-multistage (~250MB), v3-hardened (~120MB).
 
-```
- Keycloak Admin:    http://localhost:<KEYCLOAK_PORT>  (admin / admin)
- Webhook Admin UI:  http://localhost:<KEYCLOAK_PORT>/realms/demo/webhooks/ui  (webhook-admin / webhook-admin)
- Webhook Inspector: http://localhost:<CONSUMER_PORT>/s/<uuid>
-```
+### Atto 3 — Apertura del sipario (`inspect-layers.sh`)
 
-Open the **Webhook Inspector** URL in the browser. Within 15 seconds you'll see incoming webhook payloads from the event generator.
-
-## Verify it's working
-
-**1. Get the URLs** (run after `make up`):
+> "Cosa c'è dentro ognuna?"
 
 ```bash
-make urls
+./demo/inspect-layers.sh v1-naive
+./demo/inspect-layers.sh v3-hardened
 ```
 
-Copy the **Webhook Inspector** URL (`http://localhost:<CONSUMER_PORT>/s/<uuid>`) and open it in the browser.
+Confronto: v1 ha 15+ layer con apt, maven, build artifact ridondanti; v3 ha 2-3 layer puliti.
 
-**2. Watch the generator**:
+### Atto 4 — Attack surface (`scan-all.sh`)
+
+> "Trivy scan: i CVE non spariscono perché hai patchato — spariscono perché hai rimosso i pacchetti che li portavano."
 
 ```bash
-make logs-generator
+./demo/scan-all.sh
 ```
 
-Every `GENERATOR_INTERVAL_SECONDS` seconds you should see:
+## Tempistiche live (target)
 
-```
-[generator] created user demo-user-xxxx (some-uuid)
-[generator] login: demo-user-xxxx
-[generator] logout: demo-user-xxxx
-[generator] deleted user demo-user-xxxx
-[generator] sleeping 15s...
-```
+| Atto | Durata | Note |
+|------|--------|------|
+| dd-rm-demo | 2-3 min | build veloce (alpine), shock value alto |
+| compare.sh | 1-2 min se build già fatta, 5+ min cold | **pre-buildare prima del talk** |
+| inspect-layers | 2 min | scroll selettivo dell'history |
+| scan-all | 2-3 min se DB Trivy aggiornato | **scaricare il DB Trivy prima** |
 
-**3. Check the browser** — webhook payloads should appear in the Webhook Inspector UI within one cycle. Each cycle produces ~6 deliveries per user.
-
-If the generator is logging but the browser shows nothing, check the setup logs:
-
-```bash
-make logs-setup
-```
-
-The last lines should show the three URLs. If it errored, run `make restart`.
-
-## Architecture
-
-```
-┌─────────────┐    admin events     ┌──────────────────┐
-│  generator  │───(REST API)───────▶│    keycloak      │
-│ (curl loop) │                     │  + webhook-      │
-└─────────────┘    access events    │    provider      │
-              (ROPC login/logout)   └────────┬─────────┘
-                                             │ HTTP POST
-                                             ▼
-                                    ┌──────────────────┐
-                                    │  webhook-tester  │
-                                    │  (web UI :3000)  │
-                                    └──────────────────┘
-```
-
-| Container | Image | Role |
-|-----------|-------|------|
-| `jar-downloader` | `curlimages/curl` | Downloads latest provider JAR from GitHub Releases |
-| `postgres` | `postgres:18` | Keycloak database |
-| `keycloak` | `quay.io/keycloak/keycloak:26.0.0` | Keycloak + webhook provider |
-| `consumer` | `tarampampam/webhook-tester` | Webhook inspector UI |
-| `setup` | `curlimages/curl` | One-shot: creates session, registers webhook, prints URLs |
-| `generator` | `curlimages/curl` | Loop: create user → login → update → logout → delete |
-
-Each generator cycle produces ~6 webhook events per user.
-
-## Configuration
-
-Edit `.env` before starting:
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `KC_ADMIN_PASSWORD` | `admin` | Keycloak admin password |
-| `KC_REALM` | `demo` | Realm name |
-| `KEYCLOAK_PORT` | `8080` | Host port for Keycloak |
-| `CONSUMER_PORT` | `3000` | Host port for webhook inspector |
-| `GENERATOR_INTERVAL_SECONDS` | `15` | Seconds between generator cycles |
-| `GENERATOR_USERS_PER_CYCLE` | `1` | Users created (and deleted) per cycle |
-| `GENERATOR_USER_PREFIX` | `demo-user` | Username prefix |
-| `WEBHOOK_ENCRYPTION_KEY` | *(required, no default)* | 32-byte AES-256 key (base64) — generate with `openssl rand -base64 32`. Not committed; `make up` aborts if missing or invalid. |
-
-## Common commands
-
-```bash
-make up              # start detached
-make down            # stop (keep volumes — skips JAR re-download on next up)
-make restart         # full reset (removes volumes)
-make logs            # follow all logs
-make logs-setup      # show URLs and UUID
-make logs-generator  # follow event generator
-make status          # show container states
-make urls            # re-print URLs
-make clean           # teardown + remove all volumes
-```
-
-## Teardown
-
-```bash
-make clean           # removes containers and volumes
-```
-
-Use `make down` instead if you want to restart quickly — it preserves the `providers` volume so the JAR isn't re-downloaded.
+**IMPORTANTE prima del talk:**
+1. Lanciare `./compare.sh` (warm up cache, base images)
+2. Lanciare `trivy image --download-db-only` (warm up DB Trivy)
+3. Verificare che `dd-rm-demo` build velocemente
