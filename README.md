@@ -4,13 +4,15 @@ Questo è un **fork didattico** del progetto reale [monte97/keycloak-webhook-pro
 
 ## Cosa dimostra
 
-| Versione | Approccio | Size attesa |
-|----------|-----------|-------------|
-| `Dockerfile.v1-naive` | single-stage, root, ridondante | ~1.2GB |
-| `Dockerfile.v2-multistage` | Maven builder + JRE, layer ordering corretto | ~250MB |
-| `Dockerfile.v3-hardened` | + distroless, non-root, BuildKit cache mount | ~120MB |
+Numeri misurati (Trivy scan + Docker images, 2026-05-27):
 
-Trivy scan before/after: i CRITICAL/HIGH calano drasticamente — non perché abbiamo patchato qualcosa, ma perché abbiamo rimosso i pacchetti che li portavano.
+| Versione | Approccio | Size | CRITICAL+HIGH |
+|----------|-----------|------|---------------|
+| `Dockerfile.v1-naive` | single-stage, root, ridondante | **1.47GB** | **91** (5C+86H) |
+| `Dockerfile.v2-multistage` | Maven builder + JRE, layer ordering corretto | **295MB** | **8** (0C+8H) |
+| `Dockerfile.v3-hardened` | + distroless, non-root, BuildKit cache mount | **227MB** | **7** (1C+6H) |
+
+Trasformazione: -85% sulla size, -92% sui CVE CRITICAL+HIGH. I CVE non spariscono perché abbiamo patchato qualcosa — spariscono perché abbiamo rimosso i pacchetti che li portavano (curl, wget, vim, apt cache, build tool, runtime JDK invece di JRE, base Debian completa invece di distroless minimale).
 
 ## Prerequisiti
 
