@@ -1,0 +1,21 @@
+# Versione multi-stage — separazione build/runtime + layer ordering corretto
+
+# Stage 1: ambiente di build con Maven completo
+FROM maven:3.9-eclipse-temurin-17 AS builder
+WORKDIR /app
+
+# Layer ordering: prima il pom.xml e le dipendenze (cambiano raramente),
+# poi il codice (cambia spesso). Modifica al codice non invalida la cache delle deps.
+COPY pom.xml .
+RUN mvn -B dependency:go-offline
+
+COPY src ./src
+COPY webhook-ui ./webhook-ui
+RUN mvn -B -DskipTests package
+
+# Stage 2: runtime minimale con solo JRE
+FROM eclipse-temurin:17-jre
+WORKDIR /app
+COPY --from=builder /app/target/keycloak-webhook-provider-1.16.6.jar /app/app.jar
+
+ENTRYPOINT ["java", "-version"]

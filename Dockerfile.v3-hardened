@@ -1,0 +1,19 @@
+# syntax=docker/dockerfile:1.7
+# Versione hardened — distroless + non-root + BuildKit cache mount Maven
+
+FROM maven:3.9-eclipse-temurin-17 AS builder
+WORKDIR /app
+
+COPY pom.xml .
+COPY src ./src
+COPY webhook-ui ./webhook-ui
+
+# Cache mount: la cache Maven persiste tra build ma NON sta nell'immagine finale
+RUN --mount=type=cache,target=/root/.m2 mvn -B -DskipTests package
+
+# Runtime: distroless Java 17, immagine base che non ha shell, package manager, curl, ecc.
+# Il tag :nonroot esegue come UID 65532 di default.
+FROM gcr.io/distroless/java17-debian12:nonroot
+COPY --from=builder /app/target/keycloak-webhook-provider-1.16.6.jar /app/app.jar
+
+ENTRYPOINT ["java", "-version"]
